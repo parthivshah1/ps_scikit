@@ -42,7 +42,7 @@ class ProgressBar:
         self._run_queues = self._manager.dict()
         self._run_monitors = {}
 
-    def setup(self, context):
+    def _start(self, context):
         if not hasattr(self, "_manager"):
             # If the outer function call supports callback, it would typically have
             # initialized the manager and monitor in the same process and we can
@@ -64,16 +64,28 @@ class ProgressBar:
         self._run_monitors[context.root_uuid] = progress_monitor
         self._run_queues[context.root_uuid].put(context)
 
+    def _stop(self, context):
+        # Signal that the queue won't receive any more tasks.
+        self._run_queues[context.root_uuid].put(None)
+        self._run_monitors[context.root_uuid].join()
+
+    def setup(self, context):
+        self._start(context)
+
+    def teardown(self, context):
+        self._stop(context)
+
     def on_fit_task_begin(self, context, **kwargs):
         pass
 
     def on_fit_task_end(self, context, **kwargs):
         self._run_queues[context.root_uuid].put(context)
 
-    def teardown(self, context):
-        # Signal that the queue won't receive any more tasks.
-        self._run_queues[context.root_uuid].put(None)
-        self._run_monitors[context.root_uuid].join()
+    def on_function_task_begin(self, context, **kwargs):
+        pass
+
+    def on_function_task_end(self, context, **kwargs):
+        self._run_queues[context.root_uuid].put(context)
 
     def __getstate__(self):
         state = self.__dict__.copy()

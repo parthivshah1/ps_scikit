@@ -34,6 +34,16 @@ class TestingCallback:
             {"name": "on_fit_task_end", "context": context, "kwargs": kwargs}
         )
 
+    def on_function_task_begin(self, context, **kwargs):
+        self.record.append(
+            {"name": "on_function_task_begin", "context": context, "kwargs": kwargs}
+        )
+
+    def on_function_task_end(self, context, **kwargs):
+        self.record.append(
+            {"name": "on_function_task_end", "context": context, "kwargs": kwargs}
+        )
+
     def teardown(self, context):
         self.record.append({"name": "teardown", "context": context})
 
@@ -85,6 +95,16 @@ class FailingCallback(TestingCallback):
         super().on_fit_task_end(context, **kwargs)
         if self.fail_at == "on_fit_task_end":
             raise ValueError("Failing callback failed at on_fit_task_end")
+
+    def on_function_task_begin(self, context, **kwargs):
+        super().on_function_task_begin(context, **kwargs)
+        if self.fail_at == "on_function_task_begin":
+            raise ValueError("Failing callback failed at on_function_task_begin")
+
+    def on_function_task_end(self, context, **kwargs):
+        super().on_function_task_end(context, **kwargs)
+        if self.fail_at == "on_function_task_end":
+            raise ValueError("Failing callback failed at on_function_task_end")
 
     def teardown(self, context):
         super().teardown(context)

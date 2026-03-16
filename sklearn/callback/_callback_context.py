@@ -194,6 +194,28 @@ class CallbackContext:
         return new_ctx
 
     @classmethod
+    def _from_function(cls, func_name, callbacks, task_name, task_id, max_subtasks):
+        """Private constructor to create a root context from a function."""
+        new_ctx = cls.__new__(cls)
+
+        new_ctx._callbacks = callbacks
+        new_ctx.estimator = func_name
+        new_ctx.estimator_name = func_name
+        # new_ctx.func_name = func_name
+        new_ctx.task_name = task_name
+        new_ctx.task_id = task_id
+        new_ctx.max_subtasks = max_subtasks
+        new_ctx.parent = None
+        new_ctx.root_uuid = uuid.uuid4()
+        new_ctx._children_map = {}
+        new_ctx.source_estimator_name = None
+        new_ctx.source_task_name = None
+
+        new_ctx._propagation_depth = 0
+
+        return new_ctx
+
+    @classmethod
     def _from_parent(cls, parent_context, *, task_name, task_id, max_subtasks):
         """Private constructor to create a sub-context.
 
@@ -323,6 +345,8 @@ class CallbackContext:
             Additional optional arguments passed to the callback. The list of possible
             keys and corresponding values are described in detail at <TODO: add link>.
         """
+        self._has_called_on_fit_begin = True
+
         for callback in self._callbacks:
             # Only call the `on_fit_task_begin` hook of callbacks that are not
             # propagated. For propagated callbacks, the hook will be called by the
@@ -356,15 +380,67 @@ class CallbackContext:
             if callback not in getattr(self, "_propagated_callbacks", [])
         )
 
+    def eval_on_function_task_begin(self, **kwargs):
+        """Evaluate the `on_function_task_begin` hook of the callbacks."""
+        for callback in self._callbacks:
+            # Only call the `on_function_task_begin` hook of callbacks that are not
+            # propagated. For propagated callbacks, the hook will be called by the
+            # sub-estimator's root context (both represent the same task).
+            if callback not in getattr(self, "_propagated_callbacks", []):
+                callback.on_function_task_begin(self, **kwargs)
+
+        return self
+
+    def eval_on_function_task_end(self, **kwargs):
+        """Evaluate the `on_function_task_end` hook of the callbacks.
+
+        Parameters
+        ----------
+        **kwargs : dict
+            Additional optional arguments passed to the callback. The list of possible
+            keys and corresponding values are described in detail at <TODO: add link>.
+
+        Returns
+        -------
+        stop : bool
+            Whether or not to stop the current level of iterations at this end of this
+            task.
+        """
+        return any(
+            callback.on_function_task_end(self, **kwargs)
+            for callback in self._callbacks
+            # Only call the `on_fit_task_end` hook of callbacks that are not
+            # propagated. For propagated callbacks, the hook will be called by the
+            # sub-estimator's root context (both represent the same task).
+            if callback not in getattr(self, "_propagated_callbacks", [])
+        )
+
+    def eval_setup(self):
+        for callback in self._callbacks:
+            # Only call the setup hook of callbacks that are not propagated from a
+            # meta-estimator.
+            if not (
+                isinstance(callback, AutoPropagatedCallback)
+                and hasattr(self, "_parent_callback_ctx")
+            ):
+                callback.setup(self)
+
+    def eval_teardown(self):
+        """Evaluate the `teardown` hook of the callbacks."""
+        for callback in self._callbacks:
+            # Only call the teardown hook of callbacks that are not propagated from
+            # a meta-estimator.
+            if not (
+                isinstance(callback, AutoPropagatedCallback)
+                and hasattr(self, "_parent_callback_ctx")
+            ):
+                callback.teardown(self)
+
     def propagate_callback_context(self, sub_estimator):
         """Propagate the context and callbacks to a sub-estimator.
 
         Only auto-propagated callbacks are propagated to the sub-estimator. An error is
         raised if the sub-estimator already holds auto-propagated callbacks.
-
-        The sub-estimator receives this context as an attribute named
-        `_parent_callback_ctx` so that the meta-estimator's task tree can be merged with
-        the sub-estimator's one.
 
         Parameters
         ----------

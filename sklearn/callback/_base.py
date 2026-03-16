@@ -76,6 +76,44 @@ class FitCallback(_BaseCallback, Protocol):
 
 
 @runtime_checkable
+class FunctionCallback(_BaseCallback, Protocol):
+    """Protocol for callbacks that are called from functions."""
+
+    def on_function_task_begin(self, context, **kwargs):
+        """Method called at the end of the task of the function.
+
+        Parameters
+        ----------
+        context : `sklearn.callback.CallbackContext` instance
+            Context of the corresponding task.
+
+        **kwargs : dict
+            Additional optional arguments holding information about the state of the
+            function at this task. The list of possible keys and corresponding values
+            are described in detail at <TODO: add link>.
+        """
+
+    def on_function_task_end(self, context, **kwargs):
+        """Method called at the end of the task of the function.
+
+        Parameters
+        ----------
+        context : `sklearn.callback.CallbackContext` instance
+            Context of the corresponding task.
+
+        **kwargs : dict
+            Additional optional arguments holding information about the state of the
+            function at this task. The list of possible keys and corresponding values
+            are described in detail at <TODO: add link>.
+
+        Returns
+        -------
+        stop : bool
+            Whether or not to stop the current level of iterations at this task.
+        """
+
+
+@runtime_checkable
 class AutoPropagatedCallback(_BaseCallback, Protocol):
     """Protocol for the auto-propagated callbacks
 

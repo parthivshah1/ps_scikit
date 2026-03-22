@@ -110,9 +110,6 @@ def empirical_covariance(X, *, assume_centered=False):
             "Only one sample available. You may want to reshape your data array"
         )
 
-    # Preserve numpy path, because `np.cov` always returns float64
-    # and callers like GraphicalLasso and GraphicalLassoCV rely on
-    # this behavior.
     if _is_numpy_namespace(xp):
         if assume_centered:
             covariance = np.dot(X.T, X) / X.shape[0]
@@ -288,7 +285,7 @@ class EmpiricalCovariance(BaseEstimator):
             self.location_ = xp.zeros(X.shape[1], dtype=X.dtype, device=device_)
         else:
             self.location_ = xp.mean(X, axis=0)
-        covariance = empirical_covariance(X, assume_centered=self.assume_centered)
+        covariance = empirical_covariance(X - self.location_, assume_centered=True)
         self._set_covariance(covariance)
 
         return self

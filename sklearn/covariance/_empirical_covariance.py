@@ -7,15 +7,20 @@ Maximum likelihood covariance estimator.
 # SPDX-License-Identifier: BSD-3-Clause
 
 # avoid division truncation
+import math
 import warnings
 
 import numpy as np
 from scipy import linalg
 
-from sklearn import config_context
 from sklearn.base import BaseEstimator, _fit_context
-from sklearn.metrics.pairwise import pairwise_distances
 from sklearn.utils import check_array, metadata_routing
+from sklearn.utils._array_api import (
+    _is_numpy_namespace,
+    get_namespace,
+    get_namespace_and_device,
+    supported_float_dtypes,
+)
 from sklearn.utils._param_validation import validate_params
 from sklearn.utils.extmath import fast_logdet
 from sklearn.utils.validation import validate_data
@@ -23,8 +28,8 @@ from sklearn.utils.validation import validate_data
 
 @validate_params(
     {
-        "emp_cov": [np.ndarray],
-        "precision": [np.ndarray],
+        "emp_cov": ["array-like"],
+        "precision": ["array-like"],
     },
     prefer_skip_nested_validation=True,
 )
@@ -37,10 +42,10 @@ def log_likelihood(emp_cov, precision):
 
     Parameters
     ----------
-    emp_cov : ndarray of shape (n_features, n_features)
+    emp_cov : array-like of shape (n_features, n_features)
         Maximum Likelihood Estimator of covariance.
 
-    precision : ndarray of shape (n_features, n_features)
+    precision : array-like of shape (n_features, n_features)
         The precision matrix of the covariance model to be tested.
 
     Returns
@@ -48,9 +53,12 @@ def log_likelihood(emp_cov, precision):
     log_likelihood_ : float
         Sample mean of the log-likelihood.
     """
+    xp, _ = get_namespace(emp_cov, precision)
     p = precision.shape[0]
-    log_likelihood_ = -np.sum(emp_cov * precision) + fast_logdet(precision)
-    log_likelihood_ -= p * np.log(2 * np.pi)
+    log_likelihood_ = -float(xp.sum(emp_cov * precision)) + float(
+        fast_logdet(precision)
+    )
+    log_likelihood_ -= p * math.log(2 * math.pi)
     log_likelihood_ /= 2.0
     return log_likelihood_
 
@@ -92,22 +100,37 @@ def empirical_covariance(X, *, assume_centered=False):
            [0.25, 0.25, 0.25]])
     """
     X = check_array(X, ensure_2d=False, ensure_all_finite=False)
+    xp, _ = get_namespace(X)
 
     if X.ndim == 1:
-        X = np.reshape(X, (1, -1))
+        X = xp.reshape(X, (1, -1))
 
     if X.shape[0] == 1:
         warnings.warn(
             "Only one sample available. You may want to reshape your data array"
         )
 
-    if assume_centered:
-        covariance = np.dot(X.T, X) / X.shape[0]
-    else:
-        covariance = np.cov(X.T, bias=1)
+    # Preserve numpy path, because `np.cov` always returns float64
+    # and callers like GraphicalLasso and GraphicalLassoCV rely on
+    # this behavior.
+    if _is_numpy_namespace(xp):
+        if assume_centered:
+            covariance = np.dot(X.T, X) / X.shape[0]
+        else:
+            covariance = np.cov(X.T, bias=1)
 
-    if covariance.ndim == 0:
-        covariance = np.array([[covariance]])
+        if covariance.ndim == 0:
+            covariance = np.array([[covariance]])
+
+    else:
+        if assume_centered:
+            covariance = X.T @ X / X.shape[0]
+        else:
+            X_centered = X - xp.mean(X, axis=0)
+            covariance = X_centered.T @ X_centered / X.shape[0]
+        if covariance.ndim == 0:
+            covariance = xp.reshape(covariance, (1, 1))
+
     return covariance
 
 
@@ -191,7 +214,14 @@ class EmpiricalCovariance(BaseEstimator):
 
     def __init__(self, *, store_precision=True, assume_centered=False):
         self.store_precision = store_precision
-        self.assume_centered = assume_centered
+def __init__(self, *, store_precision=True, assume_centered=False):
+    self.store_precision = store_precision
+    self.assume_centered = assume_centered
+
+def __sklearn_tags__(self):
+    tags = super().__sklearn_tags__()
+    tags.array_api_support = True    
+    return tags
 
     def _set_covariance(self, covariance):
         """Saves the covariance and precision estimates
@@ -205,12 +235,16 @@ class EmpiricalCovariance(BaseEstimator):
             Estimated covariance matrix to be stored, and from which precision
             is computed.
         """
+        xp, _ = get_namespace(covariance)
         covariance = check_array(covariance)
         # set covariance
         self.covariance_ = covariance
         # set precision
         if self.store_precision:
-            self.precision_ = linalg.pinvh(covariance, check_finite=False)
+            if _is_numpy_namespace(xp):
+                self.precision_ = linalg.pinvh(covariance, check_finite=False)
+            else:
+                self.precision_ = xp.linalg.pinv(covariance)
         else:
             self.precision_ = None
 
@@ -225,7 +259,11 @@ class EmpiricalCovariance(BaseEstimator):
         if self.store_precision:
             precision = self.precision_
         else:
-            precision = linalg.pinvh(self.covariance_, check_finite=False)
+            xp, _ = get_namespace(self.covariance_)
+            if _is_numpy_namespace(xp):
+                precision = linalg.pinvh(self.covariance_, check_finite=False)
+            else:
+                precision = xp.linalg.pinv(self.covariance_)
         return precision
 
     @_fit_context(prefer_skip_nested_validation=True)
@@ -246,11 +284,12 @@ class EmpiricalCovariance(BaseEstimator):
         self : object
             Returns the instance itself.
         """
-        X = validate_data(self, X)
+        xp, _, device_ = get_namespace_and_device(X)
+        X = validate_data(self, X, dtype=supported_float_dtypes(xp, device_))
         if self.assume_centered:
-            self.location_ = np.zeros(X.shape[1])
+            self.location_ = xp.zeros(X.shape[1], dtype=X.dtype, device=device_)
         else:
-            self.location_ = X.mean(0)
+            self.location_ = xp.mean(X, axis=0)
         covariance = empirical_covariance(X, assume_centered=self.assume_centered)
         self._set_covariance(covariance)
 
@@ -279,7 +318,8 @@ class EmpiricalCovariance(BaseEstimator):
             The log-likelihood of `X_test` with `self.location_` and `self.covariance_`
             as estimators of the Gaussian model mean and covariance matrix respectively.
         """
-        X_test = validate_data(self, X_test, reset=False)
+        xp, _, device_ = get_namespace_and_device(X_test)
+        X_test = validate_data(self, X_test, reset=False, dtype=supported_float_dtypes(xp, device_))
         # compute empirical covariance of the test set
         test_cov = empirical_covariance(X_test - self.location_, assume_centered=True)
         # compute log likelihood
@@ -317,12 +357,17 @@ class EmpiricalCovariance(BaseEstimator):
             `self` and `comp_cov` covariance estimators.
         """
         # compute the error
+        xp, _ = get_namespace(comp_cov, self.covariance_)
         error = comp_cov - self.covariance_
         # compute the error norm
         if norm == "frobenius":
-            squared_norm = np.sum(error**2)
+            squared_norm = float(xp.sum(error**2))
         elif norm == "spectral":
-            squared_norm = np.amax(linalg.svdvals(np.dot(error.T, error)))
+            if _is_numpy_namespace(xp):
+                squared_norm = float(np.amax(linalg.svdvals(np.dot(error.T, error))))
+            else:
+                s = xp.linalg.svdvals(error.T @ error)
+                squared_norm = float(xp.max(s))
         else:
             raise NotImplementedError(
                 "Only spectral and frobenius norms are implemented"
@@ -334,7 +379,7 @@ class EmpiricalCovariance(BaseEstimator):
         if squared:
             result = squared_norm
         else:
-            result = np.sqrt(squared_norm)
+            result = math.sqrt(squared_norm)
 
         return result
 
@@ -356,13 +401,12 @@ class EmpiricalCovariance(BaseEstimator):
         dist : ndarray of shape (n_samples,)
             Squared Mahalanobis distances of the observations.
         """
-        X = validate_data(self, X, reset=False)
+        xp, _, device_ = get_namespace_and_device(X)
+        X = validate_data(
+            self, X, reset=False, dtype=supported_float_dtypes(xp, device_)
+        )
 
         precision = self.get_precision()
-        with config_context(assume_finite=True):
-            # compute mahalanobis distances
-            dist = pairwise_distances(
-                X, self.location_[np.newaxis, :], metric="mahalanobis", VI=precision
-            )
-
-        return np.reshape(dist, (len(X),)) ** 2
+        X_centered = X - self.location_
+        dist = xp.sum((X_centered @ precision) * X_centered, axis=1)
+        return dist

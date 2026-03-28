@@ -58,6 +58,7 @@ def yield_namespaces(include_numpy_namespaces=True):
         "array_api_strict",
         "cupy",
         "torch",
+        "dpnp",
     ]:
         if not include_numpy_namespaces and array_namespace in _NUMPY_NAMESPACE_NAMES:
             continue
@@ -94,10 +95,22 @@ def yield_namespace_device_dtype_combinations(include_numpy_namespaces=True):
     ):
         if array_namespace == "torch":
             for device_name, dtype in itertools.product(
-                ("cpu", "cuda", "xpu"), ("float64", "float32")
+                ("cpu", "cuda"), ("float64", "float32")
             ):
                 yield array_namespace, device_name, dtype
             yield array_namespace, "mps", "float32"
+            yield array_namespace, "xpu", "float32"
+
+        elif array_namespace == "dpnp":
+            # XXX: add "accelerator" device type?
+            # TODO: check if device supports FP64
+            # Now check only float32 for Intel GPUs
+            for device, dtype in [
+                ("cpu", "float64"),
+                ("cpu", "float32"),
+                ("gpu", "float32"),
+            ]:
+                yield array_namespace, device, dtype
 
         elif array_namespace == "array_api_strict":
             # Always yield strings for consistent parametrization; _array_api_for_tests
@@ -743,9 +756,14 @@ def _max_precision_float_dtype(xp, device):
     """Return the float dtype with the highest precision supported by the device."""
     # TODO: Update to use `__array_namespace__info__()` from array-api v2023.12
     # when/if that becomes more widespread.
-    if _is_xp_namespace(xp, "torch") and str(device).startswith(
-        "mps"
+    if _is_xp_namespace(xp, "torch") and (
+        str(device).startswith("mps") or str(device).startswith("xpu")
     ):  # pragma: no cover
+        return xp.float32
+    elif _is_xp_namespace(xp, "dpnp") and "gpu" in str(device):  # pragma: no cover
+        # TODO: find a way to inspect if device supports float64, now always
+        # return float32 for Intel GPUs (same as above for XPU devices in
+        # PyTorch).
         return xp.float32
     return xp.float64
 
@@ -1001,6 +1019,8 @@ def _convert_to_numpy(array, xp):
         return array.get()
     elif _is_xp_namespace(xp, "array_api_strict"):
         return numpy.asarray(xp.asarray(array, device=xp.Device("CPU_DEVICE")))
+    elif _is_xp_namespace(xp, "dpnp"):  # pragma: nocover
+        return array.asnumpy()
 
     return numpy.asarray(array)
 

@@ -1345,6 +1345,10 @@ def _array_api_for_tests(array_namespace, device_name=None):
         and not xp.backends.cuda.is_built()
     ):
         raise SkipTest("PyTorch test requires cuda, which is not available")
+    elif array_namespace == "dpnp" and device_name not in (None, "cpu"):
+        if len(pytest.importorskip("dpctl").get_devices(device_type=device_name)) == 0:
+            raise SkipTest(f"Skipping dpnp test because no {device_name} device found")
+
     elif array_namespace == "torch" and device_name == "mps":
         if os.getenv("PYTORCH_ENABLE_MPS_FALLBACK") != "1":
             # For now we need PYTORCH_ENABLE_MPS_FALLBACK=1 for all estimators to work

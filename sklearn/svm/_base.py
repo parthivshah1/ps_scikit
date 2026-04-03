@@ -1,8 +1,8 @@
 # Authors: The scikit-learn developers
 # SPDX-License-Identifier: BSD-3-Clause
-
 import warnings
 from abc import ABCMeta, abstractmethod
+from collections import Counter
 from numbers import Integral, Real
 
 import numpy as np
@@ -344,9 +344,19 @@ class BaseLibSVM(BaseEstimator, metaclass=ABCMeta):
             )
 
     def _dense_fit(self, X, y, sample_weight, solver_type, kernel, random_seed):
+        # Move the nu feasibility check BEFORE the kernel computation block
+        if self._impl == "nu_svc":  # <-- CHANGE THIS LINE
+            check_classification_targets(y)
+            counts = Counter(y)
+            if len(counts) >= 2:
+                n_samples = len(y)
+                min_class_count = min(counts.values())
+                limit = (2.0 * min_class_count) / n_samples
+                if self.nu > limit:
+                    raise ValueError("specified nu is infeasible")
+
         if callable(self.kernel):
-            # you must store a reference to X to compute the kernel in predict
-            # TODO: add keyword copy to copy on demand
+            # Expense kernel computation follows here
             self.__Xfit = X
             X = self._compute_kernel(X)
 
@@ -354,6 +364,8 @@ class BaseLibSVM(BaseEstimator, metaclass=ABCMeta):
                 raise ValueError("X.shape[0] should be equal to X.shape[1]")
 
         libsvm.set_verbosity_wrap(self.verbose)
+
+        # ... (rest of the existing libsvm.fit call)
 
         # we don't pass **self.get_params() to allow subclasses to
         # add other parameters to __init__
@@ -391,13 +403,18 @@ class BaseLibSVM(BaseEstimator, metaclass=ABCMeta):
         self._warn_from_fit_status()
 
     def _sparse_fit(self, X, y, sample_weight, solver_type, kernel, random_seed):
+        if self._impl == "nu_svc":
+            check_classification_targets(y)
+            class_counts = list(Counter(y).values())
+            for i in range(len(class_counts)):
+                for j in range(i + 1, len(class_counts)):
+                    n_i, n_j = class_counts[i], class_counts[j]
+                    if self.nu > (2.0 * min(n_i, n_j) / (n_i + n_j)):
+                        raise ValueError("specified nu is infeasible")
+
         X.data = np.asarray(X.data, dtype=np.float64, order="C")
         X.sort_indices()
-
         kernel_type = self._sparse_kernels.index(kernel)
-
-        libsvm_sparse.set_verbosity_wrap(self.verbose)
-
         (
             self.support_,
             self.support_vectors_,

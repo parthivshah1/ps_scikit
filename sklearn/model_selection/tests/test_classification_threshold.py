@@ -616,3 +616,29 @@ def test_fixed_threshold_classifier_classes_():
     classifier = LogisticRegression().fit(X, y)
     fixed_threshold_classifier = FixedThresholdClassifier(estimator=classifier)
     assert_array_equal(fixed_threshold_classifier.classes_, classifier.classes_)
+
+
+def test_tuned_threshold_classifier_error_no_predict_methods():
+    import numpy as np
+    import pytest
+
+    from sklearn.base import BaseEstimator, ClassifierMixin
+    from sklearn.model_selection import TunedThresholdClassifierCV
+
+    class MockClassifier(BaseEstimator, ClassifierMixin):
+        def fit(self, X, y):
+            self.classes_ = np.unique(y)
+            return self
+
+        def predict(self, X):
+            return np.zeros(len(X))
+
+    # Provide 10 samples so cv=5 doesn't crash
+    X = np.ones((10, 2))
+    y = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
+
+    clf = TunedThresholdClassifierCV(MockClassifier())
+
+    msg = "must implement either 'predict_proba' or 'decision_function'"
+    with pytest.raises(ValueError, match=msg):
+        clf.fit(X, y)

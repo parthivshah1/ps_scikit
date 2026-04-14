@@ -207,9 +207,9 @@ INIT_PARAMS = {
     BernoulliRBM: dict(n_iter=5, batch_size=10),
     Birch: dict(n_clusters=2),
     BisectingKMeans: dict(n_init=2, n_clusters=2, max_iter=5),
-    CalibratedClassifierCV: dict(estimator=LogisticRegression(C=1), cv=3),
+    CalibratedClassifierCV: dict(estimator=LogisticRegression(C=None), cv=3),
     CCA: dict(n_components=1, max_iter=5),
-    ClassifierChain: dict(estimator=LogisticRegression(C=1), cv=3),
+    ClassifierChain: dict(estimator=LogisticRegression(C=None), cv=3),
     ColumnTransformer: dict(transformers=[("trans1", StandardScaler(), [0, 1])]),
     DictionaryLearning: dict(max_iter=20, transform_algorithm="lasso_lars"),
     # the default strategy prior would output constant predictions and fail
@@ -223,7 +223,7 @@ INIT_PARAMS = {
     FastICA: dict(max_iter=5),
     FeatureAgglomeration: dict(n_clusters=2),
     FeatureUnion: dict(transformer_list=[("trans1", StandardScaler())]),
-    FixedThresholdClassifier: dict(estimator=LogisticRegression(C=1)),
+    FixedThresholdClassifier: dict(estimator=LogisticRegression(C=None)),
     GammaRegressor: dict(max_iter=5),
     GaussianMixture: dict(n_init=2, max_iter=5),
     # Due to the jl lemma and often very few samples, the number
@@ -245,8 +245,8 @@ INIT_PARAMS = {
         dict(
             cv=2,
             error_score="raise",
-            estimator=LogisticRegression(),
-            param_grid={"C": [0.1, 1.0]},
+            estimator=LogisticRegression(C=None),
+            param_grid={"alpha": [0.1, 1.0]},
         ),
         dict(
             cv=2,
@@ -258,9 +258,12 @@ INIT_PARAMS = {
             cv=2,
             error_score="raise",
             estimator=Pipeline(
-                steps=[("pca", PCA()), ("logisticregression", LogisticRegression())]
+                steps=[
+                    ("pca", PCA()),
+                    ("logisticregression", LogisticRegression(C=None)),
+                ]
             ),
-            param_grid={"logisticregression__C": [0.1, 1.0]},
+            param_grid={"logisticregression__alpha": [0.1, 1.0]},
         ),
     ],
     HalvingGridSearchCV: [
@@ -275,9 +278,9 @@ INIT_PARAMS = {
         dict(
             cv=2,
             error_score="raise",
-            estimator=LogisticRegression(),
+            estimator=LogisticRegression(C=None),
             min_resources="smallest",
-            param_grid={"C": [0.1, 1.0]},
+            param_grid={"alpha": [0.1, 1.0]},
             random_state=0,
         ),
         dict(
@@ -292,10 +295,13 @@ INIT_PARAMS = {
             cv=2,
             error_score="raise",
             estimator=Pipeline(
-                steps=[("pca", PCA()), ("logisticregression", LogisticRegression())]
+                steps=[
+                    ("pca", PCA()),
+                    ("logisticregression", LogisticRegression(C=None)),
+                ]
             ),
             min_resources="smallest",
-            param_grid={"logisticregression__C": [0.1, 1.0]},
+            param_grid={"logisticregression__alpha": [0.1, 1.0]},
             random_state=0,
         ),
     ],
@@ -310,8 +316,8 @@ INIT_PARAMS = {
         dict(
             cv=2,
             error_score="raise",
-            estimator=LogisticRegression(),
-            param_distributions={"C": [0.1, 1.0]},
+            estimator=LogisticRegression(C=None),
+            param_distributions={"alpha": [0.1, 1.0]},
             random_state=0,
         ),
         dict(
@@ -325,9 +331,12 @@ INIT_PARAMS = {
             cv=2,
             error_score="raise",
             estimator=Pipeline(
-                steps=[("pca", PCA()), ("logisticregression", LogisticRegression())]
+                steps=[
+                    ("pca", PCA()),
+                    ("logisticregression", LogisticRegression(C=None)),
+                ]
             ),
-            param_distributions={"logisticregression__C": [0.1, 1.0]},
+            param_distributions={"logisticregression__alpha": [0.1, 1.0]},
             random_state=0,
         ),
     ],
@@ -358,9 +367,9 @@ INIT_PARAMS = {
     LocallyLinearEmbedding: dict(max_iter=5),
     # TODO(1.11): remove scoring because it is default now
     LogisticRegressionCV: dict(
-        max_iter=5, cv=3, use_legacy_attributes=False, scoring="neg_log_loss"
+        Cs=None, max_iter=7, cv=3, use_legacy_attributes=False, scoring="neg_log_loss"
     ),
-    LogisticRegression: dict(max_iter=5),
+    LogisticRegression: dict(C=None, max_iter=5),
     MDS: dict(n_init=2, max_iter=5),
     # In the case of check_fit2d_1sample, bandwidth is set to None and
     # is thus estimated. De facto it is 0.0 as a single sample is provided
@@ -372,7 +381,7 @@ INIT_PARAMS = {
     MiniBatchSparsePCA: dict(max_iter=5, batch_size=10),
     MLPClassifier: dict(max_iter=100),
     MLPRegressor: dict(max_iter=100),
-    MultiOutputClassifier: dict(estimator=LogisticRegression(C=1)),
+    MultiOutputClassifier: dict(estimator=LogisticRegression(C=None)),
     MultiOutputRegressor: dict(estimator=Ridge()),
     MultiTaskElasticNetCV: dict(max_iter=5, cv=3),
     MultiTaskElasticNet: dict(max_iter=5),
@@ -384,10 +393,10 @@ INIT_PARAMS = {
     NuSVR: dict(max_iter=-1),
     OneClassSVM: dict(max_iter=-1),
     OneHotEncoder: dict(handle_unknown="ignore"),
-    OneVsOneClassifier: dict(estimator=LogisticRegression(C=1)),
-    OneVsRestClassifier: dict(estimator=LogisticRegression(C=1)),
+    OneVsOneClassifier: dict(estimator=LogisticRegression(C=None)),
+    OneVsRestClassifier: dict(estimator=LogisticRegression(C=None, alpha=1e-2)),
     OrthogonalMatchingPursuitCV: dict(cv=3),
-    OutputCodeClassifier: dict(estimator=LogisticRegression(C=1)),
+    OutputCodeClassifier: dict(estimator=LogisticRegression(C=None, alpha=0.1)),
     PassiveAggressiveClassifier: dict(max_iter=5),
     PassiveAggressiveRegressor: dict(max_iter=5),
     Perceptron: dict(max_iter=5),
@@ -396,7 +405,7 @@ INIT_PARAMS = {
         {
             "steps": [
                 ("scaler", StandardScaler()),
-                ("final_estimator", LogisticRegression()),
+                ("final_estimator", LogisticRegression(C=None)),
             ]
         },
     ],
@@ -417,8 +426,8 @@ INIT_PARAMS = {
         dict(
             cv=2,
             error_score="raise",
-            estimator=LogisticRegression(),
-            param_distributions={"C": [0.1, 1.0]},
+            estimator=LogisticRegression(C=None),
+            param_distributions={"alpha": [0.1, 1.0]},
             random_state=0,
         ),
         dict(
@@ -432,9 +441,12 @@ INIT_PARAMS = {
             cv=2,
             error_score="raise",
             estimator=Pipeline(
-                steps=[("pca", PCA()), ("logisticregression", LogisticRegression())]
+                steps=[
+                    ("pca", PCA()),
+                    ("logisticregression", LogisticRegression(C=None)),
+                ]
             ),
-            param_distributions={"logisticregression__C": [0.1, 1.0]},
+            param_distributions={"logisticregression__alpha": [0.1, 1.0]},
             random_state=0,
         ),
     ],
@@ -445,8 +457,8 @@ INIT_PARAMS = {
     # is the default estimator in `RANSACRegressor` instead of `Ridge`.
     RANSACRegressor: dict(estimator=LinearRegression(), max_trials=10),
     RegressorChain: dict(estimator=Ridge(), cv=3),
-    RFECV: dict(estimator=LogisticRegression(C=1), cv=3),
-    RFE: dict(estimator=LogisticRegression(C=1)),
+    RFECV: dict(estimator=LogisticRegression(C=None), cv=3),
+    RFE: dict(estimator=LogisticRegression(C=None)),
     # be tolerant of noisy datasets (not actually speed)
     SelectFdr: dict(alpha=0.5),
     # Increases coverage because SGDRegressor has partial_fit
@@ -454,8 +466,8 @@ INIT_PARAMS = {
     # SelectKBest has a default of k=10
     # which is more feature than we have in most case.
     SelectKBest: dict(k=1),
-    SelfTrainingClassifier: dict(estimator=LogisticRegression(C=1), max_iter=5),
-    SequentialFeatureSelector: dict(estimator=LogisticRegression(C=1), cv=3),
+    SelfTrainingClassifier: dict(estimator=LogisticRegression(C=None), max_iter=5),
+    SequentialFeatureSelector: dict(estimator=LogisticRegression(C=None), cv=3),
     SGDClassifier: dict(max_iter=5),
     SGDOneClassSVM: dict(max_iter=5),
     SGDRegressor: dict(max_iter=5),
@@ -493,7 +505,9 @@ INIT_PARAMS = {
     # TruncatedSVD doesn't run with n_components = n_features
     TruncatedSVD: dict(n_iter=5, n_components=1),
     TSNE: dict(perplexity=2),
-    TunedThresholdClassifierCV: dict(estimator=LogisticRegression(C=1), cv=3),
+    TunedThresholdClassifierCV: dict(
+        estimator=LogisticRegression(C=None, alpha=1e-2), cv=3
+    ),
     TweedieRegressor: dict(max_iter=5),
     VotingClassifier: dict(
         estimators=[
@@ -644,25 +658,26 @@ PER_ESTIMATOR_CHECK_PARAMS: dict = {
     LocallyLinearEmbedding: {"check_dict_unchanged": dict(max_iter=5, n_components=1)},
     LogisticRegression: {
         "check_sample_weight_equivalence_on_dense_data": [
-            dict(solver="lbfgs"),
-            dict(solver="liblinear"),
-            dict(solver="newton-cg"),
-            dict(solver="newton-cholesky"),
-            dict(solver="newton-cholesky", class_weight="balanced"),
+            dict(C=None, solver="lbfgs"),
+            dict(C=None, solver="liblinear"),
+            dict(C=None, solver="newton-cg"),
+            dict(C=None, solver="newton-cholesky"),
+            dict(C=None, solver="newton-cholesky", class_weight="balanced"),
         ]
     },
     LogisticRegressionCV: {
         "check_sample_weight_equivalence": [
-            dict(solver="lbfgs", use_legacy_attributes=False),
-            dict(solver="newton-cholesky", use_legacy_attributes=False),
+            dict(solver="lbfgs", use_legacy_attributes=False, Cs=None),
+            dict(solver="newton-cholesky", use_legacy_attributes=False, Cs=None),
             dict(
                 solver="newton-cholesky",
                 class_weight="balanced",
                 use_legacy_attributes=False,
+                Cs=None,
             ),
         ],
         "check_sample_weight_equivalence_on_sparse_data": [
-            dict(solver="liblinear"),
+            dict(solver="liblinear", Cs=None),
         ],
     },
     MDS: {"check_dict_unchanged": dict(max_iter=5, n_components=1, n_init=2)},

@@ -5,6 +5,7 @@ import copy
 import inspect
 import uuid
 import warnings
+from datetime import datetime, timezone
 
 from sklearn.callback._base import AutoPropagatedCallback
 
@@ -133,6 +134,9 @@ class CallbackContext:
         The UUID of the root context. All contexts in the same task tree have the same
         root UUID that is used to identify the task tree itself.
 
+    init_time : datetime.datetime
+        The time when the context was initialised, in the UTC timezone.
+
     source_estimator_name : str or None
         The name of the estimator that holds the parent task this task was
         merged with. None if it was not merged with another context.
@@ -181,6 +185,7 @@ class CallbackContext:
         new_ctx.sequential_subtasks = sequential_subtasks
         new_ctx.parent = None
         new_ctx.root_uuid = uuid.uuid4()
+        new_ctx.init_time = datetime.now(timezone.utc)
         new_ctx._children_map = {}
         new_ctx.source_estimator_name = None
         new_ctx.source_task_name = None
@@ -236,6 +241,7 @@ class CallbackContext:
         new_ctx.max_subtasks = max_subtasks
         new_ctx.sequential_subtasks = sequential_subtasks
         new_ctx.root_uuid = parent_context.root_uuid
+        new_ctx.init_time = datetime.now(timezone.utc)
         new_ctx.parent = None
         new_ctx._children_map = {}
         new_ctx.source_estimator_name = None

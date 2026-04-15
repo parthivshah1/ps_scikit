@@ -683,6 +683,7 @@ def _fit_and_score(
     split_progress=None,
     candidate_progress=None,
     error_score=np.nan,
+    callback_ctx=None,
 ):
     """Fit estimator and compute scores for a given dataset split.
 
@@ -753,6 +754,9 @@ def _fit_and_score(
     return_estimator : bool, default=False
         Whether to return the fitted estimator.
 
+    callback_ctx : `CallbackContext` object
+        CallbackContext object for callback propagation.
+
     Returns
     -------
     result : dict with the following attributes
@@ -776,6 +780,21 @@ def _fit_and_score(
     """
     xp, _ = get_namespace(X)
     X_device = device(X)
+
+    if callback_ctx is not None:
+        callback_ctx.propagate_callback_context(estimator)
+        sw = fit_params.get("sample_weight", {})
+        metadata = {
+            "train": {"sample_weight": sw},
+            "val": {
+                "X_val": fit_params.get("X_val", {}),
+                "y_val": fit_params.get("y_val", {}),
+                "sample_weight": fit_params.get("sample_weight_val", {}),
+            },
+        }
+        callback_ctx.call_on_fit_task_begin(
+            estimator=estimator, X=X, y=y, metadata=metadata
+        )
 
     # Make sure that we can fancy index X even if train and test are provided
     # as NumPy arrays by NumPy only cross-validation splitters.
@@ -897,6 +916,16 @@ def _fit_and_score(
         result["parameters"] = parameters
     if return_estimator:
         result["estimator"] = estimator
+
+    if callback_ctx is not None:
+        callback_ctx.call_on_fit_task_end(
+            estimator=estimator,
+            X=X,
+            y=y,
+            metadata=metadata,
+            reconstruction_attributes={"best_estimator_": estimator},
+        )
+
     return result
 
 

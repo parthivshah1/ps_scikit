@@ -257,7 +257,7 @@ class BaseSuccessiveHalving(BaseSearchCV):
 
         return self
 
-    def _run_search(self, evaluate_candidates):
+    def _run_search(self, evaluate_candidates, callback_ctx=None):
         candidate_params = self._generate_candidate_params()
 
         if self.resource != "n_samples" and any(
@@ -309,6 +309,11 @@ class BaseSuccessiveHalving(BaseSearchCV):
         self.n_resources_ = []
         self.n_candidates_ = []
 
+        callback_ctx = callback_ctx.subcontext(
+            task_name="halving",
+            max_subtasks=n_iterations,
+        ).call_on_fit_task_begin(estimator=self)
+
         for itr in range(n_iterations):
             power = itr  # default
             if self.aggressive_elimination:
@@ -355,7 +360,10 @@ class BaseSuccessiveHalving(BaseSearchCV):
             }
 
             results = evaluate_candidates(
-                candidate_params, cv, more_results=more_results
+                candidate_params,
+                cv,
+                more_results=more_results,
+                callback_ctx=callback_ctx,
             )
 
             n_candidates_to_keep = ceil(n_candidates / self.factor)
@@ -365,6 +373,8 @@ class BaseSuccessiveHalving(BaseSearchCV):
         self.n_required_iterations_ = n_required_iterations
         self.n_possible_iterations_ = n_possible_iterations
         self.n_iterations_ = n_iterations
+
+        callback_ctx.call_on_fit_task_end(estimator=self)
 
     @abstractmethod
     def _generate_candidate_params(self):
@@ -1096,8 +1106,8 @@ class HalvingRandomSearchCV(BaseSuccessiveHalving):
     def _generate_candidate_params(self):
         n_candidates_first_iter = self.n_candidates
         if n_candidates_first_iter == "exhaust":
-            # This will generate enough candidate so that the last iteration
-            # uses as much resources as possible
+            # This will generate enough candidates so that the last iteration
+            # uses as many resources as possible
             n_candidates_first_iter = self.max_resources_ // self.min_resources_
         return ParameterSampler(
             self.param_distributions,

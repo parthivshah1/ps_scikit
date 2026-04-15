@@ -30,6 +30,7 @@ from sklearn.base import (
     clone,
     is_classifier,
 )
+from sklearn.callback import CallbackSupportMixin
 from sklearn.exceptions import NotFittedError
 from sklearn.metrics import check_scoring
 from sklearn.metrics._scorer import (
@@ -233,7 +234,7 @@ class ParameterSampler:
     Parameters
     ----------
     param_distributions : dict
-        Dictionary with parameters names (`str`) as keys and distributions
+        Dictionary with parameter names (`str`) as keys and distributions
         or lists of parameters to try. Distributions must provide a ``rvs``
         method for sampling (such as those from scipy.stats.distributions).
         If a list is given, it is sampled uniformly.
@@ -438,7 +439,9 @@ def _yield_masked_array_for_each_param(candidate_params):
         yield (key, ma)
 
 
-class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
+class BaseSearchCV(
+    MetaEstimatorMixin, CallbackSupportMixin, BaseEstimator, metaclass=ABCMeta
+):
     """Abstract base class for hyper parameter search with cross-validation."""
 
     _parameter_constraints: dict = {
@@ -772,7 +775,7 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
         _search_estimator_has("classes_")(self)
         return self.best_estimator_.classes_
 
-    def _run_search(self, evaluate_candidates):
+    def _run_search(self, evaluate_candidates, callback_ctx=None):
         """Repeatedly calls `evaluate_candidates` to conduct a search.
 
         This method, implemented in sub-classes, makes it possible to
@@ -805,6 +808,10 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
                   the `cv_results_` attribute. Values should be lists of
                   length `n_candidates`
 
+            callback_ctx : `CallbackContext` object
+                CallbackContext object for callback propagation. Only needed for
+                `Halving*SearchCV`, ignored otherwise.
+
             It returns a dict of all results so far, formatted like
             ``cv_results_``.
 
@@ -823,7 +830,7 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
 
         ::
 
-            def _run_search(self, evaluate_candidates):
+            def _run_search(self, evaluate_candidates, callback_ctx=None):
                 'Try C=0.1 only if C=1 is better than C=10'
                 all_results = evaluate_candidates([{'C': 1}, {'C': 10}])
                 score = all_results['mean_test_score']
@@ -994,6 +1001,10 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
         cv_orig = check_cv(self.cv, y, classifier=is_classifier(estimator))
         n_splits = cv_orig.get_n_splits(X, y, **routed_params.splitter.split)
 
+        callback_ctx = self._init_callback_context(
+            max_subtasks=1 + (self.refit is not False),
+        ).call_on_fit_task_begin(estimator=self)
+
         base_estimator = clone(self.estimator)
 
         parallel = Parallel(n_jobs=self.n_jobs, pre_dispatch=self.pre_dispatch)
@@ -1015,7 +1026,9 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
             all_out = []
             all_more_results = defaultdict(list)
 
-            def evaluate_candidates(candidate_params, cv=None, more_results=None):
+            def evaluate_candidates(
+                candidate_params, cv=None, more_results=None, callback_ctx=None
+            ):
                 cv = cv or cv_orig
                 candidate_params = list(candidate_params)
                 n_candidates = len(candidate_params)
@@ -1027,6 +1040,18 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
                             n_splits, n_candidates, n_candidates * n_splits
                         )
                     )
+                if callback_ctx is not None:
+                    if hasattr(self, "param_grid"):  # *GridSearchCV
+                        max_callback_subtasks = n_candidates * n_splits
+                    elif hasattr(self, "n_iter"):  # RandomizedSearchCV
+                        max_callback_subtasks = self.n_iter * n_splits
+                    else:  # HalvingRandomSearchCV and custom classes
+                        max_callback_subtasks = None
+                    search_subctx = callback_ctx.subcontext(
+                        task_name="search",
+                        max_subtasks=max_callback_subtasks,
+                        sequential_subtasks=False,
+                    ).call_on_fit_task_begin(estimator=self)
 
                 out = parallel(
                     delayed(_fit_and_score)(
@@ -1039,12 +1064,22 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
                         split_progress=(split_idx, n_splits),
                         candidate_progress=(cand_idx, n_candidates),
                         **fit_and_score_kwargs,
+                        callback_ctx=(
+                            None
+                            if callback_ctx is None
+                            else search_subctx.subcontext(
+                                task_name="candidate-split-iteration",
+                                task_id=split_idx * n_candidates + cand_idx,
+                            )
+                        ),
                     )
                     for (cand_idx, parameters), (split_idx, (train, test)) in product(
                         enumerate(candidate_params),
                         enumerate(cv.split(X, y, **routed_params.splitter.split)),
                     )
                 )
+                if callback_ctx is not None:
+                    search_subctx.call_on_fit_task_end(estimator=self)
 
                 if len(out) < 1:
                     raise ValueError(
@@ -1082,7 +1117,7 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
 
                 return results
 
-            self._run_search(evaluate_candidates)
+            self._run_search(evaluate_candidates, callback_ctx=callback_ctx)
 
             # multimetric is determined here because in the case of a callable
             # self.scoring the return type is only known after calling
@@ -1118,6 +1153,22 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
                 **clone(self.best_params_, safe=False)
             )
 
+            refit_subctx = callback_ctx.subcontext(task_name="refit with best params")
+
+            refit_subctx.propagate_callback_context(self.best_estimator_)
+            sw = params.get("sample_weight", {})
+            metadata = {
+                "train": {"sample_weight": sw},
+                "val": {
+                    "X_val": params.get("X_val", {}),
+                    "y_val": params.get("y_val", {}),
+                    "sample_weight": params.get("sample_weight_val", {}),
+                },
+            }
+            refit_subctx.call_on_fit_task_begin(
+                estimator=self, X=X, y=y, metadata=metadata
+            )
+
             refit_start_time = time.time()
             if y is not None:
                 self.best_estimator_.fit(X, y, **routed_params.estimator.fit)
@@ -1129,6 +1180,14 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
             if hasattr(self.best_estimator_, "feature_names_in_"):
                 self.feature_names_in_ = self.best_estimator_.feature_names_in_
 
+            refit_subctx.call_on_fit_task_end(
+                estimator=self,
+                X=X,
+                y=y,
+                metadata=metadata,
+                reconstruction_attributes={},
+            )
+
         # Store the only scorer not as a dict for single metric evaluation
         if isinstance(scorers, _MultimetricScorer):
             self.scorer_ = scorers._scorers
@@ -1137,6 +1196,8 @@ class BaseSearchCV(MetaEstimatorMixin, BaseEstimator, metaclass=ABCMeta):
 
         self.cv_results_ = results
         self.n_splits_ = n_splits
+
+        callback_ctx.call_on_fit_task_end(estimator=self)
 
         return self
 
@@ -1640,9 +1701,9 @@ class GridSearchCV(BaseSearchCV):
         )
         self.param_grid = param_grid
 
-    def _run_search(self, evaluate_candidates):
+    def _run_search(self, evaluate_candidates, callback_ctx=None):
         """Search all candidates in param_grid"""
-        evaluate_candidates(ParameterGrid(self.param_grid))
+        evaluate_candidates(ParameterGrid(self.param_grid), callback_ctx=callback_ctx)
 
 
 class RandomizedSearchCV(BaseSearchCV):
@@ -2031,10 +2092,11 @@ class RandomizedSearchCV(BaseSearchCV):
             return_train_score=return_train_score,
         )
 
-    def _run_search(self, evaluate_candidates):
+    def _run_search(self, evaluate_candidates, callback_ctx=None):
         """Search n_iter candidates from param_distributions"""
         evaluate_candidates(
             ParameterSampler(
                 self.param_distributions, self.n_iter, random_state=self.random_state
-            )
+            ),
+            callback_ctx=callback_ctx,
         )

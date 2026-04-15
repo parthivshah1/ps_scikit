@@ -12,10 +12,16 @@ from types import GeneratorType
 
 import numpy as np
 import pytest
-from scipy.stats import bernoulli, expon, uniform
+from scipy.stats import bernoulli, expon, randint, uniform
 
 from sklearn import config_context
 from sklearn.base import BaseEstimator, ClassifierMixin, clone, is_classifier
+from sklearn.callback.tests._utils import (
+    MaxIterEstimator,
+    NoCallbackEstimator,
+    TestingAutoPropagatedCallback,
+    TestingCallback,
+)
 from sklearn.cluster import KMeans
 from sklearn.compose import ColumnTransformer
 from sklearn.datasets import (
@@ -51,6 +57,7 @@ from sklearn.model_selection import (
     GroupKFold,
     GroupShuffleSplit,
     HalvingGridSearchCV,
+    HalvingRandomSearchCV,
     KFold,
     LeaveOneGroupOut,
     LeavePGroupsOut,
@@ -2039,7 +2046,7 @@ def test_custom_run_search():
         def __init__(self, estimator, **kwargs):
             super().__init__(estimator, **kwargs)
 
-        def _run_search(self, evaluate):
+        def _run_search(self, evaluate, callback_ctx=None):
             results = evaluate([{"max_depth": 1}, {"max_depth": 2}])
             check_results(results, fit_grid({"max_depth": [1, 2]}))
             results = evaluate([{"min_samples_split": 5}, {"min_samples_split": 10}])
@@ -2091,7 +2098,7 @@ def test__custom_fit_no_run_search():
 
     with pytest.raises(NotImplementedError, match="_run_search not implemented."):
         # this should raise a NotImplementedError
-        BadSearchCV(SVC()).fit(X, y)
+        BadSearchCV(SVC(), cv=KFold(n_splits=2)).fit(X, y)
 
 
 # TODO: remove mark once loky bug is fixed:
@@ -2970,3 +2977,184 @@ def test_yield_masked_array_no_runtime_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
         list(_yield_masked_array_for_each_param(candidate_params))
+
+
+@pytest.mark.parametrize("refit", [True, False])
+@pytest.mark.parametrize(
+    "search",
+    [
+        GridSearchCV(
+            NoCallbackEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="accuracy"
+        ),
+        RandomizedSearchCV(
+            NoCallbackEstimator(),
+            {"max_iter": randint(1, 4)},
+            cv=2,
+            n_iter=3,
+            scoring="accuracy",
+            random_state=42,
+        ),
+        HalvingGridSearchCV(
+            NoCallbackEstimator(),
+            {"max_iter": [1, 2, 3]},
+            cv=2,
+            aggressive_elimination=True,
+            scoring="accuracy",
+        ),
+        HalvingRandomSearchCV(
+            NoCallbackEstimator(),
+            {"max_iter": randint(1, 4)},
+            cv=2,
+            aggressive_elimination=True,
+            scoring="accuracy",
+            random_state=42,
+        ),
+    ],
+)
+def test_search_callbacks_no_propagation(search, refit):
+    # Check that set callbacks are stored in `_skl_callbacks`, and the correct number of
+    # hooks are called when the sub-estimator doesn't support callbacks.
+    callbacks = [TestingCallback(), TestingAutoPropagatedCallback()]
+    search.set_params(refit=refit)
+    search.set_callbacks(callbacks)
+    assert all(cb in search._skl_callbacks for cb in callbacks)
+
+    search.fit(X, y)
+
+    # defining expected values
+    root = 1
+    outer_halving = 0
+    outer_search = 1
+    n_iterations = 1
+    n_candidates = 3
+    n_splits = search.n_splits_  # 2
+    n_searches = n_candidates * n_splits
+    if hasattr(search, "n_iterations_"):  # Halving*SearchCV
+        outer_halving = 1
+        n_iterations = search.n_iterations_  # 2
+        n_searches = sum(n_cand * n_splits for n_cand in search.n_candidates_)
+
+    # we expect only the hooks from `search` called:
+    for callback in callbacks:
+        assert callback.count_hooks("setup") == 1
+        expected = (
+            root + outer_halving + n_iterations * outer_search + n_searches + refit
+        )
+        assert (
+            callback.count_hooks("on_fit_task_begin")
+            == callback.count_hooks("on_fit_task_end")
+            == expected
+        )
+        assert callback.count_hooks("teardown") == 1
+
+
+@pytest.mark.parametrize("refit", [True, False])
+@pytest.mark.parametrize(
+    "search",
+    [
+        GridSearchCV(
+            MaxIterEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="accuracy"
+        ),
+        RandomizedSearchCV(
+            MaxIterEstimator(),
+            {"max_iter": randint(1, 4)},
+            cv=2,
+            n_iter=3,
+            scoring="accuracy",
+            random_state=42,
+        ),
+        HalvingGridSearchCV(
+            MaxIterEstimator(),
+            {"max_iter": [1, 2, 3]},
+            cv=2,
+            aggressive_elimination=True,
+            scoring="accuracy",
+        ),
+        HalvingRandomSearchCV(
+            MaxIterEstimator(),
+            {"max_iter": randint(1, 4)},
+            cv=2,
+            aggressive_elimination=True,
+            scoring="accuracy",
+            random_state=42,
+        ),
+    ],
+)
+def test_search_callbacks_propagation(search, refit):
+    # Check that set callbacks are stored in `_skl_callbacks`, and the correct number of
+    # hooks are called when the sub-estimator does support callbacks.
+    callbacks = [TestingCallback(), TestingAutoPropagatedCallback()]
+    search.set_params(refit=refit)
+    search.set_callbacks(callbacks)
+    assert all(cb in search._skl_callbacks for cb in callbacks)
+
+    search.fit(X, y)
+
+    # defining expected values
+    root = 1
+    outer_halving = 0
+    outer_search = 1
+    n_iterations = 1
+    n_candidates = 3
+    n_splits = search.n_splits_  # 2
+    n_searches = n_candidates * n_splits
+    if hasattr(search, "n_iterations_"):  # Halving*SearchCV
+        outer_halving = 1
+        n_iterations = search.n_iterations_  # 2
+        n_searches = sum(n_cand * n_splits for n_cand in search.n_candidates_)
+
+    for callback in callbacks:
+        assert callback.count_hooks("setup") == 1
+        # without propagation, we expect only the hooks from `search` called
+        if callback.__class__.__name__ == "TestingCallback":
+            expected = (
+                root + outer_halving + n_iterations * outer_search + n_searches + refit
+            )
+            assert (
+                callback.count_hooks("on_fit_task_begin")
+                == callback.count_hooks("on_fit_task_end")
+                == expected
+            )
+        # with callbacks propagated we expect the outer_search hooks from `search`
+        # called (but not the inner hooks (n_searches) because they will be merged with
+        # the sub-estimator's hooks) and additionally `MaxIterEstimator`'s own hooks,
+        # and a few more of each for the refit:
+        else:  # TestingAutoPropagatedCallback
+            propagated_inner = n_splits * sum(
+                1 + p["max_iter"] for p in search.cv_results_["params"]
+            )
+            expected = (
+                root
+                + outer_halving
+                + n_iterations * outer_search
+                + propagated_inner
+                + refit  # refit: outer MaxIter
+                + refit * search.best_params_["max_iter"]  # refit: inner MaxIter
+            )
+            assert (
+                callback.count_hooks("on_fit_task_begin")
+                == callback.count_hooks("on_fit_task_end")
+                == expected
+            )
+        assert callback.count_hooks("teardown") == 1
+
+
+def test_search_reconstruction_attributes_callbacks():
+    # Test that `reconstruction_attributes` pass everything needed to
+    # `callback.on_fit_task_end` to reconstruct a working *SearchCV ready to predict.
+    # Note this test is valid for all *SearchCV classes that inherit from
+    # `BaseSearchCV`.
+    callback = TestingCallback()
+    search = GridSearchCV(
+        MaxIterEstimator(), {"max_iter": [1, 2, 3]}, cv=2, scoring="accuracy"
+    ).set_callbacks(callback)
+    search.fit(X, y)
+
+    for entry in callback.record:
+        if (
+            entry["name"] == "on_fit_task_end"
+            and entry["kwargs"]["fitted_estimator"] is not None
+        ):
+            fitted_estimator = entry["kwargs"]["fitted_estimator"]
+            y_pred = fitted_estimator.predict(X)
+            assert sum(y_pred) == 0  # MaxIterEstimator.predict returns an array of 0s

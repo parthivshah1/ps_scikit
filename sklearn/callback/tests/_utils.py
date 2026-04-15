@@ -3,6 +3,8 @@
 
 import time
 
+import numpy as np
+
 from sklearn.base import BaseEstimator, _fit_context, clone
 from sklearn.callback import CallbackSupportMixin, with_callbacks
 from sklearn.callback._callback_support import get_callback_manager
@@ -181,6 +183,9 @@ class MaxIterEstimator(CallbackSupportMixin, BaseEstimator):
         self.n_iter_ = i + 1
 
         return self
+
+    def predict(self, X):
+        return np.zeros(shape=(len(X),))
 
 
 class WhileEstimator(CallbackSupportMixin, BaseEstimator):

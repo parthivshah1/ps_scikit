@@ -16,6 +16,7 @@ import numpy as np
 
 from sklearn import __version__
 from sklearn._config import config_context, get_config
+from sklearn.callback._callback_support import callback_management_context
 from sklearn.exceptions import InconsistentVersionWarning
 from sklearn.utils._metadata_requests import _MetadataRequester, _routing_enabled
 from sklearn.utils._missing import is_pandas_na, is_scalar_nan
@@ -135,6 +136,13 @@ def _clone_parametrized(estimator, *, safe=True):
         pass
 
     params_set = new_object.get_params(deep=False)
+
+    if hasattr(estimator, "_skl_callbacks"):
+        # Callback classes are expected to be designed in a way that a single instance
+        # can be used by multiple clones of the same estimator as is typically the case
+        # in ensembles or during cross-validation. Therefore it is safe to pass the
+        # callback instances by reference.
+        new_object._skl_callbacks = estimator._skl_callbacks
 
     # quick sanity check of the parameters of the clone
     for name in new_object_params:
@@ -1377,10 +1385,13 @@ def _fit_context(*, prefer_skip_nested_validation):
             if not global_skip_validation and not partial_fit_and_fitted:
                 estimator._validate_params()
 
-            with config_context(
-                skip_parameter_validation=(
-                    prefer_skip_nested_validation or global_skip_validation
-                )
+            with (
+                config_context(
+                    skip_parameter_validation=(
+                        prefer_skip_nested_validation or global_skip_validation
+                    )
+                ),
+                callback_management_context(estimator),
             ):
                 return fit_method(estimator, *args, **kwargs)
 

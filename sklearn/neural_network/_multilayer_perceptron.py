@@ -824,8 +824,7 @@ class BaseMultilayerPerceptron(BaseEstimator, ABC):
                 self._no_improvement_count += 1
             else:
                 self._no_improvement_count = 0
-            if self.loss_curve_[-1] < self.best_loss_:
-                self.best_loss_ = self.loss_curve_[-1]
+            self.best_loss_ = min(self.best_loss_, self.loss_curve_[-1])
 
     @_fit_context(prefer_skip_nested_validation=True)
     def fit(self, X, y, sample_weight=None):
@@ -865,8 +864,9 @@ class BaseMultilayerPerceptron(BaseEstimator, ABC):
         # Input validation would remove feature names, so we disable it
         y_pred = self._predict(X, check_input=False)
 
-        if np.isnan(y_pred).any() or np.isinf(y_pred).any():
-            return np.nan
+        if np.issubdtype(np.asarray(y_pred).dtype, np.number):
+            if np.isnan(y_pred).any() or np.isinf(y_pred).any():
+                return np.nan
 
         return score_function(y, y_pred, sample_weight=sample_weight)
 

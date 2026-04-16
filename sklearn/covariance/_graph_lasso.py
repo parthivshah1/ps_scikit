@@ -395,6 +395,11 @@ class BaseGraphicalLasso(EmpiricalCovariance):
         self.verbose = verbose
         self.eps = eps
 
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.array_api_support = False
+        return tags
+
 
 class GraphicalLasso(BaseGraphicalLasso):
     """Sparse inverse covariance estimation with an l1-penalized estimator.

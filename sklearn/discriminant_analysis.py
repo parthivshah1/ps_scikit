@@ -602,7 +602,7 @@ class LinearDiscriminantAnalysis(
         std = xp.std(Xc, axis=0)
         # avoid division by zero in normalization
         std[std == 0] = 1.0
-        fac = xp.asarray(1.0 / (n_samples - n_classes), dtype=X.dtype, device=device(X))
+        fac = xp.asarray(1.0 / n_samples, dtype=X.dtype, device=device(X))
 
         # 2) Within variance scaling
         X = xp.sqrt(fac) * (Xc / std)
@@ -1041,7 +1041,7 @@ class QuadraticDiscriminantAnalysis(
         Xc = X - mean
         # Xc = U * S * V.T
         _, S, Vt = np.linalg.svd(Xc, full_matrices=False)
-        scaling = (S**2) / (n_samples - 1)  # scalings are squared singular values
+        scaling = (S**2) / n_samples  # scalings are squared singular values
         scaling = ((1 - self.reg_param) * scaling) + self.reg_param
         rotation = Vt.T
 
